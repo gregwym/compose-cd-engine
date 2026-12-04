@@ -11,6 +11,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -18,6 +19,7 @@ VERSION = '0.1.0'
 FRAME_LIMIT = 65536
 OUTPUT_LIMIT = 1024 * 1024
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
+INSTALL_PATH = Path('/usr/local/libexec/compose-cd-cm-helper/cm_helper.py')
 
 
 class Refused(Exception):
@@ -33,6 +35,56 @@ def canonical_directory(value):
 
 def under(path, root):
     return path == root or root in path.parents
+
+
+def trusted_code_path(path, allow_missing=False, acl_tool='/usr/syno/bin/synoacltool'):
+    """Only root-owned, non-writable, ACL-free system trees may hold boot code."""
+    if not path.is_absolute() or path.resolve() != path:
+        raise Refused('unsafe_code_path')
+    for entry in (*reversed(path.parents), path):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            if allow_missing:
+                return
+            raise Refused('unsafe_code_path') from None
+        if (info.st_uid != 0 or info.st_mode & 0o022 or
+                not (stat.S_ISDIR(info.st_mode) or
+                     (entry == path and stat.S_ISREG(info.st_mode) and info.st_nlink == 1))):
+            raise Refused('unsafe_code_path')
+        try:
+            check = subprocess.run([acl_tool, '-get', str(entry)], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Refused('code_acl_check_failed') from None
+        # DSM reports no ACL with a nonzero exit code. Accept only this exact form;
+        # do not attempt to interpret ACL grants or silently skip unknown output.
+        if not re.fullmatch(rb"\s*\(synoacltool\.c,\s*\d+\)\s*It's Linux mode\s*", check.stdout):
+            raise Refused('unsafe_code_acl')
+
+
+def install(helper):
+    trusted_code_path(INSTALL_PATH, allow_missing=True)
+    for relative in ('run', 'run/cm'):
+        directory = helper.deploy / relative
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise Refused('unsafe_install_path')
+    for directory in reversed(INSTALL_PATH.parent.parents):
+        if not directory.exists():
+            directory.mkdir(mode=0o700)
+    INSTALL_PATH.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=str(INSTALL_PATH.parent), delete=False) as staged:
+        staged.write(Path(__file__).read_bytes())
+        os.fchown(staged.fileno(), 0, 0)
+        os.fchmod(staged.fileno(), 0o700)
+    os.replace(staged.name, INSTALL_PATH)
+    trusted_code_path(INSTALL_PATH)
+    for relative in ('run', 'run/cm'):
+        directory = helper.deploy / relative
+        directory.mkdir(exist_ok=True)
+        os.chown(directory, 0, 0)
+        directory.chmod(0o755)
+    return {'installed': str(INSTALL_PATH), 'python': sys.executable}
 
 
 def native(tool, method, deadline, project_id=None):
@@ -256,7 +308,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--socket', default=os.environ.get('CD_CM_HELPER_SOCKET', '/run/compose-cm/cm.sock'))
     sub = parser.add_subparsers(dest='op', required=True)
-    for name in ('serve', 'probe'):
+    for name in ('serve', 'probe', 'install'):
         command = sub.add_parser(name)
         command.add_argument('--projects-root', required=True)
         command.add_argument('--deploy-root', required=True)
@@ -272,9 +324,13 @@ def main():
     options = vars(parser.parse_args())
     op, path = options.pop('op'), options.pop('socket')
     try:
-        if op in ('serve', 'probe'):
+        if op in ('serve', 'probe', 'install'):
             if os.geteuid() != 0:
                 raise Refused('host_root_required')
+            if op == 'serve':
+                if Path(__file__) != INSTALL_PATH:
+                    raise Refused('host_code_not_installed')
+                trusted_code_path(INSTALL_PATH)
             options['tool'] = options.pop('synowebapi')
             helper = Helper(**options)
             result = helper.handle({'op': 'health', 'args': {}})
@@ -283,7 +339,10 @@ def main():
             if op == 'serve':
                 serve(helper)
                 return
-            result.update(python=list(sys.version_info[:3]))
+            if op == 'install':
+                result = install(helper)
+            else:
+                result.update(python=list(sys.version_info[:3]))
         else:
             result = call(path, op, options)
         print(json.dumps(result))

@@ -8,12 +8,16 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
 
 这些步骤由 NAS 管理者执行。助手没有 NAS SSH 权限，Deployer 也禁止管理自身和执行宿主命令。
 通过 File Station 上传同一版本的 `host/` 文件夹，示例暂存位置为 `/volume1/docker/cm-helper-download/host`。
+这个目录只用于本次手动安装；开机任务不能从上传目录或项目目录加载代码。
 下列路径沿用默认部署目录；若实际不同，统一替换，不能猜测。
 
 1. 在 CM 中新建名为 `cm-helper-test` 的独立项目，目录为 `/volume1/docker/cm-helper-test`。
    使用 [测试 YAML](../synology/cm-host-test.yaml)，并构建、启动。不要选生产业务项目。
 2. 在 DSM「控制面板 → 任务计划」新建一次性的用户定义脚本任务，以 `root` 运行以下安装命令。
-   这会先检查 Python ≥ 3.8、本机 `synowebapi`、项目列表与测试项目的名称/路径匹配。
+   这会先检查 Python ≥ 3.8、本机 `synowebapi`、项目列表与测试项目的名称/路径匹配，
+   再检查固定安装路径 `/usr/local/libexec/compose-cd-cm-helper/cm_helper.py` 的全部现存上级目录及原文件。
+   每一级必须为 root 所有、无符号链接、组和其他用户不可写，且 `synoacltool -get` 明确报告无 DSM ACL。
+   有 ACL、工具不可用或输出无法识别时拒绝安装，不自动修改系统目录权限或删除 ACL。
    检查失败时不安装；返回 `cm_project_not_found` 时，先核对 CM 记录，不改用模糊名称匹配。
 
    ```sh
@@ -27,7 +31,7 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
    若你的 Python 不在 `/usr/bin/python3`，使用安装预检所用的 `command -v python3` 实际路径。
 
    ```sh
-   nohup /usr/bin/python3 -I /volume1/docker/deployer/host/cm_helper.py serve \
+   nohup /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py serve \
      --deploy-root /volume1/docker/deployer --projects-root /volume1/docker \
      --test-project cm-helper-test --test-directory /volume1/docker/cm-helper-test \
      </dev/null >/dev/null 2>&1 &
@@ -36,14 +40,17 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
 4. 用同一 `root` 任务入口运行下面的只读检查。应返回 `status: ready` 和版本号。
 
    ```sh
-   /usr/bin/python3 -I /volume1/docker/deployer/host/cm_helper.py \
+   /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py \
      --socket /volume1/docker/deployer/run/cm/cm.sock health
    ```
 
-安装新增 `DEPLOY_ROOT/host/cm_helper.py`、`DEPLOY_ROOT/run/cm/` 中的运行锁及 socket、一个 DSM 开机任务。
-代码目录仅 root 可访问，常驻 runner 通过原有 tmpfs 看不到该目录。
+安装新增系统目录中的 `cm_helper.py`（root:root `0700`）、`DEPLOY_ROOT/run/cm/` 中的运行锁及 socket、一个 DSM 开机任务。
+安装器只创建缺失的专用代码目录和 `libexec` 父目录，不更改已有系统目录的权限。
+代码不位于 File Station 项目树，也不挂入常驻容器；启动时重新检查代码和全部上级目录的权限与 DSM ACL。
+不得把代码改放回 `DEPLOY_ROOT/host`；直接从上传文件执行 `serve` 会被拒绝。
 socket 权限为 root:root `0600`。服务不存 DSM 账号、密码或会话，不新增 IP 监听端口。
-开机任务与文件会保留，开机时重新启动服务；整机重启和 DSM 升级后的行为尚未实测。
+开机任务在普通重启时重新启动服务；整机重启尚未实测。
+DSM 升级可能移除自定义系统文件；升级后先检查服务，缺失时重跑安装，不能改用共享目录自启。
 本版不提供 root SPK 安装包，也不更改 DSM 系统服务配置。
 
 ## 接入容器并验证
@@ -96,7 +103,7 @@ socket 权限为 root:root `0600`。服务不存 DSM 账号、密码或会话，
    `stop` 仅停止这个服务，不停止测试项目或业务容器。
 
    ```sh
-   /usr/bin/python3 -I /volume1/docker/deployer/host/cm_helper.py \
+   /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py \
      --socket /volume1/docker/deployer/run/cm/cm.sock stop
    ```
 
@@ -105,12 +112,13 @@ socket 权限为 root:root `0600`。服务不存 DSM 账号、密码或会话，
 
    ```sh
    rm /volume1/docker/deployer/run/cm/.lock
-   rm /volume1/docker/deployer/host/cm_helper.py
+   rm /usr/local/libexec/compose-cd-cm-helper/cm_helper.py
    rmdir /volume1/docker/deployer/run/cm
-   rmdir /volume1/docker/deployer/host
+   rmdir /usr/local/libexec/compose-cd-cm-helper
    ```
 
-不要递归删除 `DEPLOY_ROOT` 或项目目录。本版没有数据迁移或项目清理。
+保留共享的 `/usr/local/libexec`；不要递归删除 `DEPLOY_ROOT`、系统目录或项目目录。
+一次性安装任务和上传暂存文件可在安装后移除，后续开机不依赖它们。本版没有数据迁移或项目清理。
 
 ## 接口与参数
 
@@ -129,3 +137,5 @@ socket 权限为 root:root `0600`。服务不存 DSM 账号、密码或会话，
 参数编码参考[一手宿主调用记录](https://blog.differentpla.net/blog/2025/07/12/synowebapi-container-manager-projects/)，
 `build_stream` / `start_stream` 与最终 `Exit Code` 判定参考[公开客户端源码](https://github.com/atom2ueki/mcp-server-synology/blob/278eac33d95defeeda88c0c526160f1caa15be10/src/utils/synology_api.py)。
 这些资料不代表 ds923 已验证；不支持的响应会报错，不把 `success: true` 当作完成证据。
+无 ACL 的 Linux mode 输出形式参考[直接调用工具的源码](https://github.com/zub2/synoacl/blob/master/synoacl/tool.py)；
+本版只接受该明确结果，实际 DSM 输出尚未验证，不能把其他错误当作无 ACL。

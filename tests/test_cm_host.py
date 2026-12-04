@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from host.cm_helper import Helper, Refused, call, main, native, serve
+from host.cm_helper import Helper, Refused, call, main, native, serve, trusted_code_path
 
 PROJECT_ID = 'bddfea05-8010-4dd9-a1c8-8d93867040b8'
 FIXTURE_SECRET = 'test-only-secret-never-return'
@@ -197,7 +197,7 @@ class HostHelper(unittest.TestCase):
         self.assertFalse(path.exists())
 
     def test_non_root_host_commands_refuse_before_accessing_dsm(self):
-        for op in ('serve', 'probe'):
+        for op in ('serve', 'probe', 'install'):
             with self.subTest(op=op), patch('os.geteuid', return_value=1234), patch('sys.argv', [
                     'cm_helper.py', op, '--projects-root', str(self.root), '--deploy-root', str(self.deploy)]):
                 with self.assertRaises(SystemExit) as caught:
@@ -205,11 +205,33 @@ class HostHelper(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 1)
         self.assertEqual(self.calls(), [])
 
+    def test_code_tree_checks_real_ancestors_and_requires_known_no_acl_output(self):
+        acl = self.root / 'synoacltool'
+        acl.write_text("#!/bin/sh\nprintf \"(synoacltool.c, 596)It's Linux mode\\n\"\nexit 1\n")
+        acl.chmod(0o700)
+        trusted_code_path(Path('/usr/local'), acl_tool=str(acl))
+        self.denied('unsafe_code_path', trusted_code_path, self.root, acl_tool=str(acl))
+        for output in ('ACL version: 1', 'permission denied', ''):
+            acl.write_text('#!/bin/sh\nprintf "%s" "' + output + '"\n')
+            self.denied('unsafe_code_acl', trusted_code_path, Path('/usr/local'), acl_tool=str(acl))
+        self.denied('code_acl_check_failed', trusted_code_path, Path('/usr/local'),
+                    acl_tool=str(self.root / 'missing-tool'))
+
     def test_standalone_source_parses_as_python38_and_version_matches_package(self):
         source = Path('host/cm_helper.py').read_text()
         ast.parse(source, feature_version=(3, 8))
         self.assertIn('version = "' + self.request('health', {})['version'] + '"',
                       Path('pyproject.toml').read_text())
+
+    @unittest.skipUnless(os.environ.get('CD_DOCKER_TESTS') == '1', 'set CD_DOCKER_TESTS=1 for containers')
+    def test_root_install_and_boot_code_permissions_in_container(self):
+        image = re.search(r'^FROM (python:\S+)', Path('Dockerfile').read_text(), re.M)[1]
+        result = subprocess.run(['docker', 'run', '--rm', '--network', 'none',
+                                 '-e', 'CM_INSTALL_CONTAINER_TEST=1',
+                                 '-v', str(Path('.').resolve()) + ':/src:ro', image,
+                                 'python3', '-I', '/src/tests/test_cm_host_install.py'],
+                                capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get('CD_DOCKER_TESTS') == '1', 'set CD_DOCKER_TESTS=1 for containers')
     def test_container_client_uses_readonly_socket_without_network_and_denies_other_uid(self):
