@@ -38,6 +38,11 @@ Legacy one-shot `operate` / `change` / `serve` approvals still work as before.
 Docs: [design](docs/design.md) (中文) · [Synology installation](docs/synology.zh-CN.md) (中文) ·
 [agent skill / client](client/SKILL.md) · [security](SECURITY.md)
 
+The optional [DSM host helper](docs/cm-host.zh-CN.md) provides a private socket for
+testing CM's native project rebuild on one explicitly selected test project.
+Install it manually on the NAS. Existing deployment, image verification and
+rollback paths continue to use Compose. DSM compatibility is not yet verified.
+
 ## Development
 
 ```sh

@@ -14,6 +14,8 @@
 !client/
 !client/*.py
 !client/*.md
+!host/
+!host/*.py
 !LICENSE
 !THIRD_PARTY_NOTICES.md
 !third_party/

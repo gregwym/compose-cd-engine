@@ -27,6 +27,7 @@ COPY shared/ shared/
 COPY runner/ runner/
 COPY gateway/ gateway/
 COPY client/ client/
+COPY host/ host/
 RUN chmod -R a+rX /app
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/compose-cd-engine/
 COPY third_party/ /usr/share/doc/compose-cd-engine/third_party/
