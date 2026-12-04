@@ -26,16 +26,14 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
      cm-helper-test /volume1/docker/cm-helper-test
    ```
 
-3. 新建以 `root` 运行的开机触发任务 `compose-cd-cm-helper`，填入下面的脚本。
-   保存后运行一次。脚本在后台启动服务；重复启动会被运行锁拒绝，不启动第二个服务。
-   若你的 Python 不在 `/usr/bin/python3`，使用安装预检所用的 `command -v python3` 实际路径。
-
-   ```sh
-   nohup /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py serve \
-     --deploy-root /volume1/docker/deployer --projects-root /volume1/docker \
-     --test-project cm-helper-test --test-directory /volume1/docker/cm-helper-test \
-     </dev/null >/dev/null 2>&1 &
-   ```
+3. 新建以 `root` 运行的开机触发任务 `compose-cd-cm-helper`。
+   打开 [开机任务脚本](../host/boot-task.sh)，把**全部内容**粘贴到任务的脚本框中。
+   将首行命令的 `/usr/bin/python3` 改为安装输出的解释器路径，并按实际部署修改四个项目参数。
+   不要只填写 `sh /上传目录/boot-task.sh`，也不要直接执行 `cm_helper.py serve`。
+   校验代码必须保存在只有 DSM 管理者可改的任务正文里，不能在开机时从待校验的文件加载。
+   保存后运行一次。任务先校验代码路径每一级的权限和 ACL，再让 Python 加载脚本。
+   不合格时任务失败，脚本不会执行；返回 `start_requested` 仅表示已发出后台启动请求。
+   继续做下一步健康检查。重复启动会被运行锁拒绝，不启动第二个服务。
 
 4. 用同一 `root` 任务入口运行下面的只读检查。应返回 `status: ready` 和版本号。
 
@@ -46,7 +44,7 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
 
 安装新增系统目录中的 `cm_helper.py`（root:root `0700`）、`DEPLOY_ROOT/run/cm/` 中的运行锁及 socket、一个 DSM 开机任务。
 安装器只创建缺失的专用代码目录和 `libexec` 父目录，不更改已有系统目录的权限。
-代码不位于 File Station 项目树，也不挂入常驻容器；启动时重新检查代码和全部上级目录的权限与 DSM ACL。
+代码不位于 File Station 项目树，也不挂入常驻容器；受保护的 DSM 任务先检查代码和全部上级目录的权限与 DSM ACL，再加载代码。
 不得把代码改放回 `DEPLOY_ROOT/host`；直接从上传文件执行 `serve` 会被拒绝。
 socket 权限为 root:root `0600`。服务不存 DSM 账号、密码或会话，不新增 IP 监听端口。
 开机任务在普通重启时重新启动服务；整机重启尚未实测。

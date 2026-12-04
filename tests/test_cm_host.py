@@ -217,6 +217,17 @@ class HostHelper(unittest.TestCase):
         self.denied('code_acl_check_failed', trusted_code_path, Path('/usr/local'),
                     acl_tool=str(self.root / 'missing-tool'))
 
+    def test_boot_task_refuses_before_loading_replaced_script(self):
+        marker = self.root / 'loaded'
+        replaced = self.root / 'cm_helper.py'
+        replaced.write_text('from pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\n')
+        task = Path('host/boot-task.sh').read_text().replace('/usr/bin/python3', sys.executable)
+        task = task.replace('/usr/local/libexec/compose-cd-cm-helper/cm_helper.py', str(replaced))
+        result = subprocess.run(['sh'], input=task, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('host_root_required' if os.geteuid() else 'unsafe_code_path', result.stderr)
+        self.assertFalse(marker.exists())
+
     def test_standalone_source_parses_as_python38_and_version_matches_package(self):
         source = Path('host/cm_helper.py').read_text()
         ast.parse(source, feature_version=(3, 8))
