@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "compose-cd-engine"
+version = "0.1.0"
+requires-python = ">=3.9"
+description = "Compose deployment gateway, runner and optional DSM host helper"
+
+[tool.setuptools.packages.find]
+include = ["gateway*", "runner*", "shared*", "client*", "host*"]

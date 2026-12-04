@@ -1,0 +1,13 @@
+# Optional diagnostic connection only. Existing deployment operations stay on Compose.
+# Merge after compose.yaml once the host helper has been manually installed.
+services:
+  runner:
+    environment:
+      CD_CM_HELPER_SOCKET: /run/compose-cm/cm.sock
+    volumes:
+      - type: bind
+        source: ${DEPLOY_ROOT:?set DEPLOY_ROOT in .env}/run/cm
+        target: /run/compose-cm
+        read_only: true
+        bind:
+          create_host_path: false
