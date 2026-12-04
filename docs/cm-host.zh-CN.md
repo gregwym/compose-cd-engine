@@ -35,11 +35,18 @@ NAS 上的接口格式、名称显示、日志与统计尚未实测，不能据�
    不合格时任务失败，脚本不会执行；返回 `start_requested` 仅表示已发出后台启动请求。
    继续做下一步健康检查。重复启动会被运行锁拒绝，不启动第二个服务。
 
-4. 用同一 `root` 任务入口运行下面的只读检查。应返回 `status: ready` 和版本号。
+4. 用同一 `root` 任务入口运行下面的只读检查。应返回 `ok: true`，其中 `result.status` 为 `ready`。
+   检查和停止命令直接连接 socket，不加载待检查的宿主脚本。
 
    ```sh
-   /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py \
-     --socket /volume1/docker/deployer/run/cm/cm.sock health
+   /usr/bin/python3 -I - <<'PY'
+   import socket
+   with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+       connection.settimeout(10)
+       connection.connect('/volume1/docker/deployer/run/cm/cm.sock')
+       connection.sendall(b'{"op":"health","args":{}}\n')
+       print(connection.makefile('rb').readline(65537).decode(), end='')
+   PY
    ```
 
 安装新增系统目录中的 `cm_helper.py`（root:root `0700`）、`DEPLOY_ROOT/run/cm/` 中的运行锁及 socket、一个 DSM 开机任务。
@@ -101,8 +108,14 @@ DSM 升级可能移除自定义系统文件；升级后先检查服务，缺失�
    `stop` 仅停止这个服务，不停止测试项目或业务容器。
 
    ```sh
-   /usr/bin/python3 -I /usr/local/libexec/compose-cd-cm-helper/cm_helper.py \
-     --socket /volume1/docker/deployer/run/cm/cm.sock stop
+   /usr/bin/python3 -I - <<'PY'
+   import socket
+   with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+       connection.settimeout(10)
+       connection.connect('/volume1/docker/deployer/run/cm/cm.sock')
+       connection.sendall(b'{"op":"stop","args":{}}\n')
+       print(connection.makefile('rb').readline(65537).decode(), end='')
+   PY
    ```
 
 3. 确认 `cm.sock` 已消失后，仅移除本版安装的文件与空目录。
