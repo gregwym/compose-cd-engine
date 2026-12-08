@@ -104,7 +104,9 @@ class OpsDocker(unittest.TestCase):
         source.mkdir()
         output.mkdir()
         (source / 'original').write_text('payload')
-        spec = {**self.spec, 'argv': ['sh', '-c', 'cp /input/original /output/result; test ! -w /input/original; echo copied'],
+        (source / 'original').chmod(0o600)
+        spec = {**self.spec, 'user': f'{os.getuid()}:{os.getgid()}',
+                'argv': ['sh', '-c', 'set -e; cp /input/original /output/result; test ! -w /input/original; echo copied'],
                 'mounts': [{'source': str(source), 'target': '/input', 'mode': 'ro'},
                            {'source': str(output), 'target': '/output', 'mode': 'rw'}]}
         spec_file = self.root / 'spec.json'
@@ -125,6 +127,7 @@ class OpsDocker(unittest.TestCase):
         self.assertIn('copied', result['output'])
         self.assertTrue(result['cleaned_up'])
         self.assertEqual((output / 'result').read_text(), 'payload')
+        self.assertEqual((output / 'result').stat().st_uid, os.getuid())
         self.assertEqual((source / 'original').read_text(), 'payload')
         self.assertEqual(sorted(p.name for p in self.projects.iterdir()), ['output', 'source,a'])
         self.assertEqual(call('cancel', jid)['status'], 'success')
