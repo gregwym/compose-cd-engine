@@ -121,7 +121,8 @@ class OwnerHandler(Handler):
                     item = gateway.store.decode(db.execute('SELECT * FROM requests WHERE id=?', (path[13:],)).fetchone())
                     if not item:
                         raise Denied('not_found')
-                    preview = gateway.public_preview(item)
+                    preview = (gateway.public(item, owner=True) if item['kind'] == 'ops' and self.signed_in()
+                               else gateway.public_preview(item))
                     if item['status'] == 'pending' and item['expires'] > time.time():
                         preview['binding'] = self.server.passkeys.binding(db, 'approve', item['id'])
                 return self.reply(200, preview)
@@ -185,6 +186,12 @@ class OwnerHandler(Handler):
                 if action == 'approve':
                     gateway.execute(target)
                 result = {'action': action, 'target': target}
+            elif path == '/api/cancel':
+                if not session['owner']:
+                    raise Denied('sign_in_required')
+                if not isinstance(value.get('id'), str):
+                    raise Denied('invalid_argument')
+                result = gateway.cancel_ops(value['id'])
             elif path == '/api/logout':
                 session['owner'], result = False, {'status': 'signed_out'}
             else:
@@ -259,6 +266,7 @@ def main():
     while gateway.sync_serve() == 'failed':
         time.sleep(5)
     passkeys = Passkeys(store, host, origin)
+    gateway.ops.resume()
     # The webhook listener serves only /hooks/. CD_HOOK_BIND=0.0.0.0 lets a host reverse proxy reach it
     # (synology/compose.hooks.yaml); the owner page and agent API stay on 127.0.0.1 behind Tailscale Serve.
     hooks = Server((os.environ.get('CD_HOOK_BIND', '127.0.0.1'), tailscale.HOOK_PORT), HookHandler, gateway, passkeys)

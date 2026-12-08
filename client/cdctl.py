@@ -49,8 +49,12 @@ class Client:
 
     def wait_job(self, job, timeout=1800):
         deadline = time.time() + timeout
+        adjusted = False
         while True:
             state = self.call('job', id=job)
+            if state.get('op') == 'ops' and not adjusted:
+                deadline = time.time() + max(timeout, state['result']['timeout'] + 900)
+                adjusted = True
             if state['status'] in DONE or time.time() > deadline:
                 return state
             time.sleep(3)
@@ -119,7 +123,7 @@ def main(argv=None):
         item.add_argument('services', nargs='*')
         item.add_argument('--wait', action='store_true')
     req = sub.add_parser('request', help='ask the owner to approve something')
-    req.add_argument('kind', choices=['read', 'manage', 'elevated', 'operate', 'change', 'create', 'down', 'serve', 'unserve', 'trigger'])
+    req.add_argument('kind', choices=['read', 'manage', 'elevated', 'operate', 'change', 'create', 'down', 'serve', 'unserve', 'trigger', 'ops'])
     req.add_argument('project', nargs='?', default='')
     req.add_argument('--days', type=int)
     req.add_argument('--permanent', action='store_true')
@@ -127,6 +131,7 @@ def main(argv=None):
     req.add_argument('--new', action='store_true')
     req.add_argument('--boundary', type=Path, help='JSON with mounts [{path,mode}], networks, volumes and host lists')
     req.add_argument('--compose', type=Path, help='full new compose.yaml (manage: derive the boundary it needs)')
+    req.add_argument('--spec', type=Path, help='ops: JSON with image, argv, mounts, network and timeout')
     req.add_argument('--env-set', action='append', metavar='KEY=VALUE')
     req.add_argument('--env-unset', action='append', metavar='KEY')
     req.add_argument('--https-port', type=int)
@@ -142,6 +147,7 @@ def main(argv=None):
     job = sub.add_parser('job')
     job.add_argument('id')
     job.add_argument('--wait', action='store_true')
+    sub.add_parser('cancel').add_argument('id', help='own ops request or job ID')
     args = parser.parse_args(argv)
 
     if args.command == 'init':
@@ -170,7 +176,10 @@ def main(argv=None):
             if args.wait:
                 result = client.wait_job(result['job'])
         elif args.command == 'request':
+            if args.kind == 'ops' and not args.spec:
+                parser.error('request ops requires --spec')
             fields = {'kind': args.kind, 'project': args.project or ('*' if args.kind == 'read' else ''), 'days': args.days,
+                      'spec': json.loads(args.spec.read_text()) if args.spec else None,
                       'compose': args.compose.read_text() if args.compose else None,
                       'permanent': args.permanent, 'seconds': args.seconds, 'new': args.new,
                       'boundary': json.loads(args.boundary.read_text()) if args.boundary else None,
@@ -185,6 +194,8 @@ def main(argv=None):
                 result = client.wait_request(result['id'])
         elif args.command == 'status':
             result = client.wait_request(args.id) if args.wait else client.call('request_status', id=args.id)
+        elif args.command == 'cancel':
+            result = client.call('cancel', id=args.id)
         else:
             result = client.wait_job(args.id) if args.wait else client.call('job', id=args.id)
     json.dump(result, sys.stdout, ensure_ascii=False, indent=2)

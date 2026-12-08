@@ -5,7 +5,7 @@ import socket
 import secrets
 import threading
 import time
-from gateway import tailscale, triggers
+from gateway import tailscale, triggers, ops
 from gateway.agents import fingerprint
 from gateway.store import now
 from shared import wire
@@ -14,7 +14,7 @@ from shared.wire import Denied
 
 READ = ('projects', 'logs')
 OPERATE = ('start', 'stop', 'restart', 'up', 'update')
-KINDS = ('read', 'manage', 'elevated', 'operate', 'change', 'create', 'down', 'serve', 'unserve', 'trigger')
+KINDS = ('read', 'manage', 'elevated', 'operate', 'change', 'create', 'down', 'serve', 'unserve', 'trigger', 'ops')
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
 TRIGGER_INTERVAL = 1800
 
@@ -40,6 +40,7 @@ class Gateway:
         self.woken, self.woken_lock = set(), threading.Lock()
         self.serve_lock = threading.Lock()
         self.threads = []
+        self.ops = ops.Controller(self)
 
     def runner(self, op, **args):
         return wire.call(self.runner_socket, op, args)
@@ -80,6 +81,8 @@ class Gateway:
                                     lambda: self.granted_runner(agent, grant, 'lifecycle', action=op, services=services))}
         if op == 'request':
             return self.request(agent, args)
+        if op == 'cancel':
+            return self.cancel_ops(arg(args, 'id', str), agent)
         if op == 'request_status':
             item = self.store.request(arg(args, 'id', str))
             if not item or item['agent'] != agent:
@@ -219,7 +222,11 @@ class Gateway:
         manage = self.store.grant(agent, project, 'manage')
         if manage and kind in ('change', 'create', 'down'):
             return self.managed_change(agent, manage, kind, args)
-        if kind == 'read':
+        if kind == 'ops':
+            if not NAME.fullmatch(project):
+                raise Denied('invalid_argument', 'project')
+            detail = ops.prepare(self, arg(args, 'spec', dict))
+        elif kind == 'read':
             if project != '*':
                 raise Denied('invalid_argument', 'read scope is environment-wide (*)')
             detail = {'identity': {}, 'lifetime': self.reusable_lifetime(args), 'scope': 'read', 'boundary': {}}
@@ -359,6 +366,8 @@ class Gateway:
                             'diff': plan.get('safe_diff', 'Legacy preview withheld; submit a new request.'),
                             'highlights': [], 'env': plan.get('env', {}), 'services': plan.get('services', []),
                             'redacted': 'safe_diff' not in plan}
+        if item['kind'] == 'ops':
+            safe = {'summary': 'Sign in to review this one-shot job before approving.'}
         return {**{k: item[k] for k in ('id', 'kind', 'project', 'agent', 'status', 'created', 'expires')},
                 'detail': safe, 'outcome': None, 'approval_url': f"{self.origin}/r/{item['id']}"}
 
@@ -381,8 +390,17 @@ class Gateway:
                 'detail': detail, 'outcome': item['outcome'], 'approval_url': f"{self.origin}/r/{item['id']}"}
 
     # Approved decisions ---------------------------------------------------
+    def cancel_ops(self, target, actor=None):
+        result = self.store.cancel_ops(target, actor)
+        if result.get('job'):
+            self.ops.wake(result['job'])
+        return result
+
     def execute(self, rid):
         item = self.store.request(rid)
+        if item and item['kind'] == 'ops' and item['status'] == 'approved' and item['outcome']:
+            self.ops.wake(item['outcome']['job'])
+            return
         if not item or item['status'] != 'approved' or item['outcome']:
             return
         try:

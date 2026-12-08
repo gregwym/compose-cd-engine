@@ -63,6 +63,58 @@ Under manage, `request change|create|down` and all lifecycle actions run immedia
 `boundary_exceeded` lists what is missing (a host path, another project's network/volume, a
 host feature): ask the owner with `request manage --compose`. `policy` is never approvable.
 
+## One-shot operations
+
+Use `request ops` for an import, migration, or diagnosis in a separate container.
+Every job needs its own owner approval, including when you already have manage access.
+
+    python3 cdctl.py request ops media-copy --spec job.json --wait
+    python3 cdctl.py status REQUEST_ID --wait
+    python3 cdctl.py job JOB_ID --wait
+    python3 cdctl.py cancel REQUEST_OR_JOB_ID
+
+Example `job.json`:
+
+```json
+{
+  "image": "docker.io/library/alpine:3.21",
+  "argv": ["sh", "-c", "cp /input/sample /output/sample"],
+  "mounts": [
+    {"source": "/volume2/data/input", "target": "/input", "mode": "ro"},
+    {"source": "/volume2/data/output", "target": "/output", "mode": "rw"}
+  ],
+  "network": "none",
+  "timeout": 1800
+}
+```
+
+- Use public Docker Hub or GHCR images. The gateway pins the image to the Docker server's
+  platform digest before approval. The owner sees the digest and complete argv after signing in.
+- Include the executable in `argv[0]`. It replaces the image's default ENTRYPOINT.
+  A shell runs only when explicitly included in argv. Do not put credentials in argv.
+- Each bind mount requires an absolute normalized source, target, and explicit `ro` or `rw`.
+  Sources must exist. System paths, Docker sockets, and Deployer data remain forbidden.
+  Symlinks outside PROJECTS_ROOT cannot be checked, as with manage boundaries.
+  Readonly mounts exclude nested host mounts so older kernels cannot expose writable submounts.
+  List any needed nested mount as its own explicit source/target/mode.
+- `network` defaults to `none`. An existing ordinary bridge network can be approved for this job.
+  Its ID is fixed in the request. Host networking and Deployer networks are forbidden.
+- `timeout` defaults to 1800 seconds and accepts 1 through 86400 seconds.
+  Optional `user` is `uid:gid`. Optional `workdir` is an absolute container path.
+  Other settings, including environment variables, raw Docker flags, and port publishing, are unsupported.
+- The gateway saves the real exit code and redacted last 64 KiB of logs before removing
+  the container and its anonymous volumes. `truncated` reports discarded log bytes.
+  Explicit bind outputs survive cleanup. No Compose project or host work directory is created.
+- Read `exit_code`, `timed_out`, `cancelled`, `cleaned_up`, and `cleanup_error` in the job result.
+  Temporary Docker/log errors keep the job recoverable and cancellable while observing the same container.
+  An identity mismatch fails with the retained container ID and error, even after exit zero.
+- Cancel only your own job. The owner can also cancel from the authenticated recent-jobs page.
+  Disconnecting the CLI stops observation, not the server job. Repeated cancel returns the same job.
+- Restart recovery observes the same container and never retries a start attempt.
+  `ops_interrupted` with a null exit code means the outcome is unavailable. Check outputs before submitting another job.
+  When the whole Deployer is stopped, its timeout is not enforced until recovery.
+  Cancellation and failure do not undo partial writes or external effects.
+
 ## Rules
 
 - Tell the owner what you are asking for and why, then give them the `approval_url`.

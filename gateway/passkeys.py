@@ -117,6 +117,8 @@ class Passkeys:
         event = lambda name: self.store.event(db, 'owner', name, target)
         if action == 'approve':
             db.execute("UPDATE requests SET status='approved', decided=? WHERE id=?", (stamp, target))
+            if db.execute('SELECT kind FROM requests WHERE id=?', (target,)).fetchone()['kind'] == 'ops':
+                self.store.queue_ops(db, target)
             event('request_approved')
         elif action == 'deny':
             db.execute("UPDATE requests SET status='denied', decided=? WHERE id=?", (stamp, target))

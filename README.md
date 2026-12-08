@@ -24,6 +24,11 @@ iPhone ─ Passkey ────────┤
 
 Legacy one-shot `operate` / `change` / `serve` approvals still work as before.
 
+For a single import or diagnostic command, use [`request ops --spec job.json`](client/SKILL.md#one-shot-operations).
+The owner approves the pinned image, complete command, directory access, network, and time limit once.
+The gateway saves the exit code and bounded logs before removing this job's container and anonymous volumes.
+Bind-mounted inputs and outputs remain in place. No Compose project directory is created.
+
 - Changes are written **in place** in the Container Manager project directory, with
   a backup next to the file, then `up -d` and a health check; failure restores the
   files automatically.

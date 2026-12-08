@@ -54,7 +54,7 @@ class Store:
         setup.close()
         with self.db() as db:
             # A restart loses the thread executing a job; its outcome must be checked, not retried.
-            for row in db.execute("SELECT id FROM jobs WHERE status IN ('queued','running')").fetchall():
+            for row in db.execute("SELECT id FROM jobs WHERE status IN ('queued','running') AND op!='ops'").fetchall():
                 db.execute("UPDATE jobs SET status='unknown', updated=? WHERE id=?", (now(), row['id']))
                 self.event(db, 'system', 'job_unknown', row['id'])
 
@@ -203,6 +203,69 @@ class Store:
             return [self.decode(r) for r in rows]
 
     # Jobs -----------------------------------------------------------------
+    @staticmethod
+    def ops_binding(item):
+        return digest({k: item[k] for k in ('id', 'agent', 'project', 'detail')})
+
+    def queue_ops(self, db, rid):
+        item = self.decode(db.execute('SELECT * FROM requests WHERE id=?', (rid,)).fetchone())
+        jid = uuid.uuid4().hex
+        result = {'request_id': rid, 'binding': self.ops_binding(item), 'phase': 'queued',
+                  'timed_out': False, 'cancelled': False,
+                  'container_name': 'cd-ops-' + jid, 'cleaned_up': False, 'timeout': item['detail']['spec']['timeout']}
+        db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)',
+                   (jid, item['agent'], item['project'], 'ops', 'queued', canonical(result), now(), now()))
+        db.execute('UPDATE requests SET outcome=? WHERE id=?', (canonical({'job': jid}), rid))
+        self.event(db, 'owner', 'job_ops', jid, {'request': rid})
+
+    def claim_ops(self, jid, detail):
+        with self.db() as db:
+            job = self.decode(db.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+            item = self.decode(db.execute('SELECT * FROM requests WHERE id=?', (job['result']['request_id'],)).fetchone())
+            active = db.execute("SELECT 1 FROM agents WHERE id=? AND status='active'", (job['actor'],)).fetchone()
+            result = job['result']
+            if (not active or item['status'] != 'approved' or item['outcome'] != {'job': jid}
+                    or item['detail'] != detail or self.ops_binding(item) != result['binding']
+                    or job['status'] != 'queued' or result['phase'] != 'queued' or result.get('cancelled')):
+                raise Denied('not_authorized', 'ops no longer approved or already attempted')
+            result['phase'] = 'attempted'
+            db.execute("UPDATE jobs SET status='running', result=?, updated=? WHERE id=?", (canonical(result), now(), jid))
+            self.event(db, job['actor'], 'ops_start_attempted', jid)
+
+    def patch_ops(self, jid, changes, status=None):
+        with self.db() as db:
+            job = self.decode(db.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone())
+            result = {**job['result'], **changes}
+            if status == 'success' and (result.get('cancelled') or result.get('timed_out')):
+                status = 'failed'
+            if result == job['result'] and (status is None or status == job['status']):
+                return result
+            db.execute('UPDATE jobs SET result=?, status=?, updated=? WHERE id=?',
+                       (canonical(result), status or job['status'], now(), jid))
+            if result['phase'] != job['result']['phase'] or status or changes.get('timed_out'):
+                self.event(db, 'gateway', 'ops_' + result['phase'], jid, {'status': status or job['status']})
+        return result
+
+    def cancel_ops(self, target, actor=None):
+        with self.db() as db:
+            item = self.decode(db.execute('SELECT * FROM requests WHERE id=? AND kind=?', (target, 'ops')).fetchone())
+            if item and (actor is None or item['agent'] == actor):
+                if item['status'] == 'pending':
+                    db.execute("UPDATE requests SET status='cancelled', decided=? WHERE id=?", (now(), target))
+                    self.event(db, actor or 'owner', 'ops_cancelled', target)
+                    return {'id': target, 'status': 'cancelled'}
+                target = (item['outcome'] or {}).get('job', '')
+                if not target:
+                    return {'id': item['id'], 'status': item['status']}
+            job = self.decode(db.execute('SELECT * FROM jobs WHERE id=? AND op=?', (target, 'ops')).fetchone())
+            if not job or (actor is not None and job['actor'] != actor):
+                raise Denied('not_found')
+            if job['status'] in ('queued', 'running'):
+                result = {**job['result'], 'cancelled': True}
+                db.execute('UPDATE jobs SET result=?, updated=? WHERE id=?', (canonical(result), now(), target))
+                self.event(db, actor or 'owner', 'ops_cancelled', target)
+            return {'job': target, 'status': job['status']}
+
     def create_job(self, actor, project, op):
         jid = uuid.uuid4().hex
         with self.db() as db:
