@@ -28,7 +28,8 @@ def path(value):
 def mount_arg(mount):
     out = io.StringIO()
     csv.writer(out, lineterminator='').writerow(['type=bind', 'source=' + mount['source'],
-                                               'target=' + mount['target'], *(['readonly'] if mount['mode'] == 'ro' else [])])
+                                               'target=' + mount['target'],
+                                               *(['readonly', 'bind-recursive=disabled'] if mount['mode'] == 'ro' else [])])
     return out.getvalue()
 
 

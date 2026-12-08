@@ -120,6 +120,34 @@ class Approval(unittest.TestCase):
         self.assertEqual(job['result']['exit_code'], 0)
         self.assertTrue(job['result']['cleaned_up'])
 
+    def test_temporary_docker_error_during_recovery_preserves_job_until_receipt(self):
+        request = self.stack.approve(self.request())
+        jid = request['outcome']['job']
+        for thread in self.stack.gateway.threads:
+            thread.join(timeout=2)
+        self.stack.store.claim_ops(jid, request['detail'])
+        replies = [Denied('docker_failed', 'temporary daemon error'),
+                   {'state': 'exited', 'container_id': 'c' * 64, 'image_id': 'image',
+                    'exit_code': 23, 'output': 'retained', 'truncated': False}]
+
+        def poll(_):
+            reply = replies.pop(0)
+            if isinstance(reply, Denied):
+                raise reply
+            self.assertEqual(self.stack.store.job(jid)['status'], 'running')
+            self.stack.agent('cancel', id=jid)
+            return reply
+
+        self.stack.runner.results['ops_poll'] = poll
+        self.stack.gateway.ops.halt.clear()
+        self.stack.gateway.ops.wake(jid)
+        self.stack.gateway.threads[-1].join(timeout=10)
+        job = self.stack.store.job(jid)
+        self.assertEqual(job['result'].get('exit_code'), 23)
+        self.assertEqual(job['result']['output'], 'retained')
+        self.assertTrue(job['result']['cancelled'])
+        self.assertTrue(job['result']['cleaned_up'])
+
 
 class Policy(unittest.TestCase):
     def test_client_keeps_waiting_beyond_old_1800_seconds_for_ops(self):
@@ -133,7 +161,7 @@ class Policy(unittest.TestCase):
     def test_csv_mounts_preserve_commas_and_quotes(self):
         mount = {'source': '/media/a,"b', 'target': '/input', 'mode': 'ro'}
         self.assertEqual(next(csv.reader(io.StringIO(mount_arg(mount)))),
-                         ['type=bind', 'source=/media/a,"b', 'target=/input', 'readonly'])
+                         ['type=bind', 'source=/media/a,"b', 'target=/input', 'readonly', 'bind-recursive=disabled'])
 
     def test_no_direct_start_without_authorization(self):
         with self.assertRaises(Denied) as caught:

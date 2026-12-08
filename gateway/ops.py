@@ -78,8 +78,12 @@ class Controller:
                     if self.advance(jid):
                         return
                 except Denied as exc:
-                    if exc.code != 'runner_unavailable':
-                        before_start = self.store.job(jid)['result']['phase'] == 'queued'
+                    before_start = self.store.job(jid)['result']['phase'] == 'queued'
+                    if exc.code == 'runner_unavailable' or (not before_start and exc.code in (
+                            'docker_failed', 'timeout', 'ops_logs_unavailable', 'ops_still_running')):
+                        # Retry observation/cleanup of the same identity, never the start attempt.
+                        print('ops progress deferred: ' + exc.code, flush=True)
+                    else:
                         changes = {'error': exc.code, 'detail': exc.detail, 'phase': 'done'}
                         changes.update({'cleaned_up': True, 'exit_code': None} if before_start else {'cleanup_error': exc.code})
                         self.store.patch_ops(jid, changes, 'failed')

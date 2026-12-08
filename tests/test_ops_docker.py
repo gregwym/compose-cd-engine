@@ -216,6 +216,76 @@ class OpsDocker(unittest.TestCase):
         self.assertEqual(job['result']['container_id'], before)
         self.assertEqual((output / 'count').read_text(), 'once\n')
 
+    def test_temporary_docker_query_error_after_restart_keeps_cancel_timeout_and_receipt(self):
+        output = self.projects / 'output'
+        output.mkdir()
+        fault, hit = self.root / 'fail-query', self.root / 'query-failed'
+        wrapper = self.root / 'docker-fault'
+        wrapper.write_text(f'''#!{sys.executable}
+import os, sys
+from pathlib import Path
+fault = Path({str(fault)!r})
+if sys.argv[1] == 'ps' and fault.exists():
+    fault.unlink()
+    Path({str(hit)!r}).write_text('once')
+    sys.stderr.write('temporary daemon query failure')
+    sys.exit(1)
+os.execv({compose.DOCKER!r}, [{compose.DOCKER!r}, *sys.argv[1:]])
+''')
+        wrapper.chmod(0o700)
+        for action in ('cancel', 'timeout'):
+            with self.subTest(action=action):
+                hit.unlink(missing_ok=True)
+                jid = self.approve(self.request(argv=['sh', '-c', 'echo once >> /out/count; echo before-fault; sleep 300'],
+                    timeout=3 if action == 'timeout' else 300,
+                    mounts=[{'source': str(output), 'target': '/out', 'mode': 'rw'}]))
+                self.until(lambda: self.agent('job', id=jid)['result'].get('started_at'))
+                before = self.agent('job', id=jid)['result']['container_id']
+                self.gateway.kill()
+                self.gateway.wait()
+                self.killed = self.gateway
+                self.runner.kill()
+                self.runner.wait()
+                fault.touch()
+                self.runner = self.service([sys.executable, '-m', 'runner.server'], {
+                    'PROJECTS_ROOT': str(self.projects), 'CD_RUNNER_SOCKET': self.socket, 'CD_DOCKER': str(wrapper)})
+                self.start_gateway(port=self.port)
+                self.browser = Browser(self.port, self.auth)
+                self.assertEqual(self.browser.passkey('login')[0], 200)
+                self.until(hit.exists)
+                if action == 'cancel':
+                    time.sleep(1.5)  # Let the failed RPC reach the real recovery loop.
+                    self.assertEqual(self.agent('job', id=jid)['status'], 'running')
+                    self.agent('cancel', id=jid)
+                job = self.done(jid)
+                self.assertTrue(job['result']['cancelled' if action == 'cancel' else 'timed_out'])
+                self.assertEqual(job['result']['container_id'], before)
+                self.assertIsInstance(job['result']['exit_code'], int)
+                self.assertIn('before-fault', job['result']['output'])
+                self.assertTrue(job['result']['cleaned_up'])
+        self.assertEqual((output / 'count').read_text().splitlines(), ['once', 'once'])
+
+    def test_readonly_source_excludes_nested_host_mounts(self):
+        # Build a nested tmpfs in this isolated Docker host, never on the client filesystem.
+        source = '/tmp/ops-submount-' + self.root.name
+
+        def host(script):
+            return compose.run([compose.DOCKER, 'run', '--rm', '--privileged', '--pid=host', 'alpine:3.21',
+                                'nsenter', '-t', '1', '-m', '-r', '-w', '--', '/bin/sh', '-c', script])
+
+        host(f'set -e; mkdir -p {source}/nested; echo outer > {source}/outer; '
+             f'mount -t tmpfs tmpfs {source}/nested; echo hidden > {source}/nested/secret')
+        self.addCleanup(lambda: host(f'umount {source}/nested; rm {source}/outer; '
+                                     f'rmdir {source}/nested {source}'))
+        jid = self.approve(self.request(argv=['sh', '-c',
+            'set -e; cat /input/outer; test ! -e /input/nested/secret; '
+            'if (echo changed > /input/outer) 2>/dev/null; then exit 98; fi; echo protected'],
+            mounts=[{'source': source, 'target': '/input', 'mode': 'ro'}]))
+        job = self.done(jid)
+        self.assertEqual(job['status'], 'success', job)
+        self.assertIn('protected', job['result']['output'])
+        self.assertEqual(host(f'cat {source}/nested/secret').decode().strip(), 'hidden')
+
     def test_recovery_of_late_exit_zero_is_timeout_with_real_exit_code(self):
         self.gateway.terminate()
         self.gateway.wait()

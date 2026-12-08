@@ -100,7 +100,7 @@ function request(parent, r) {
       el(box, 'h3', '完整命令 argv（覆盖镜像入口，每项原样传入）');
       el(box, 'pre', JSON.stringify(s.argv, null, 2));
       el(box, 'h3', '目录读写');
-      list(box, s.mounts.map(m => `${m.source} → ${m.target}（${m.mode === 'ro' ? '只读 ro' : '可写 rw'}）`));
+      list(box, s.mounts.map(m => `${m.source} → ${m.target}（${m.mode === 'ro' ? '只读 ro，不包含子挂载' : '可写 rw'}）`));
       list(box, d.highlights || [], 'risk');
       el(box, 'p', `网络：${s.network} · 时限：${s.timeout} 秒 · 用户：${s.user || d.image_defaults.User || '镜像默认 root'} · 工作目录：${s.workdir || d.image_defaults.WorkingDir || '/'}`);
       el(box, 'p', '沿用固定镜像的环境和匿名临时卷：' + JSON.stringify(d.image_defaults.Volumes || {}), 'muted');

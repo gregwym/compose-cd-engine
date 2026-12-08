@@ -95,6 +95,8 @@ Example `job.json`:
 - Each bind mount requires an absolute normalized source, target, and explicit `ro` or `rw`.
   Sources must exist. System paths, Docker sockets, and Deployer data remain forbidden.
   Symlinks outside PROJECTS_ROOT cannot be checked, as with manage boundaries.
+  Readonly mounts exclude nested host mounts so older kernels cannot expose writable submounts.
+  List any needed nested mount as its own explicit source/target/mode.
 - `network` defaults to `none`. An existing ordinary bridge network can be approved for this job.
   Its ID is fixed in the request. Host networking and Deployer networks are forbidden.
 - `timeout` defaults to 1800 seconds and accepts 1 through 86400 seconds.
@@ -104,7 +106,8 @@ Example `job.json`:
   the container and its anonymous volumes. `truncated` reports discarded log bytes.
   Explicit bind outputs survive cleanup. No Compose project or host work directory is created.
 - Read `exit_code`, `timed_out`, `cancelled`, `cleaned_up`, and `cleanup_error` in the job result.
-  Exit zero with a cleanup error is failed. If cleanup fails, report the retained container ID and error.
+  Temporary Docker/log errors keep the job recoverable and cancellable while observing the same container.
+  An identity mismatch fails with the retained container ID and error, even after exit zero.
 - Cancel only your own job. The owner can also cancel from the authenticated recent-jobs page.
   Disconnecting the CLI stops observation, not the server job. Repeated cancel returns the same job.
 - Restart recovery observes the same container and never retries a start attempt.
