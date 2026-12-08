@@ -31,3 +31,16 @@ for (const [kind,detail] of [
   if(kind==='change') assert.ok(elements.some(n=>n.textContent.includes('app:new')));
 }
 console.log('UI contracts passed: anonymous diff and six request kinds');
+
+const all = n => [n,...n.children.flatMap(all)];
+context.sample = {id:'ops',kind:'ops',project:'copy',agent:'agent',status:'pending',binding:'v',detail:{summary:'Sign in'}};
+nodes.content.replaceChildren();
+vm.runInContext("request($('content'), sample)",context);
+assert.deepEqual(all(nodes.content).filter(n=>n.tag==='button').map(n=>n.textContent), ['登录查看作业']);
+context.sample.detail = {spec:{argv:['sh','-c','echo SECRET'],mounts:[{source:'/input',target:'/data',mode:'ro'}],network:'none',timeout:1800},
+  image_requested:'alpine',image_pinned:'alpine@sha256:fixed',platform:'linux/amd64',image_defaults:{},highlights:[]};
+nodes.content.replaceChildren();
+vm.runInContext("signedIn=true; request($('content'), sample)",context);
+assert.ok(all(nodes.content).some(n=>n.tag==='pre' && n.textContent.includes('echo SECRET')));
+assert.deepEqual(all(nodes.content).filter(n=>n.tag==='button').map(n=>n.textContent), ['批准','拒绝']);
+console.log('Ops UI contracts passed: login before review, full argv after login');

@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from runner import compose, files, policy, boundary as bounds, diagnostics, execution, cm_logs
+from runner import compose, files, policy, boundary as bounds, diagnostics, execution, cm_logs, ops
 from shared.registry import DIGEST, repository, tag as image_tag
 from shared import preview
 from shared.wire import Denied, canonical, digest, read_line
@@ -44,6 +44,7 @@ class Runner:
         # daemon and authorized as written (runner/boundary.py).
         self.views = (str(self.root),)
         self.lock = threading.Lock()
+        self.ops = ops.Ops(self)
 
     # Identity -------------------------------------------------------------
     def why_unmanageable(self, identity):
@@ -541,7 +542,9 @@ def handle(runner, request):
              'lifecycle': runner.lifecycle, 'plan': runner.plan, 'apply': runner.apply,
              'down': runner.down, 'update_image': runner.update_image,
              'trigger_scope': runner.trigger_scope, 'pull_image': runner.pull_image,
-             'authorize_boundary': runner.authorize_boundary, 'diagnose': runner.diagnose, 'exec': runner.exec}
+             'authorize_boundary': runner.authorize_boundary, 'diagnose': runner.diagnose, 'exec': runner.exec,
+             'ops_plan': runner.ops.plan, 'ops_poll': runner.ops.poll,
+             'ops_stop': runner.ops.stop, 'ops_remove': runner.ops.remove}
     if op not in table or not isinstance(args, dict):
         raise Denied('unknown_operation')
     try:
@@ -570,15 +573,16 @@ def session(runner, connection):
             connection.settimeout(30)
             request = json.loads(read_line(connection))
             connection.settimeout(None)
-            if request.get('op') == 'exec':
+            if request.get('op') in ('exec', 'ops_start'):
                 args = request.get('args')
                 if not isinstance(args, dict) or 'authorize' in args:
                     raise Denied('invalid_argument')
                 binding = digest(request)
+                phase = 'authorize_exec' if request['op'] == 'exec' else 'authorize_ops'
                 def authorize():
                     challenge = secrets.token_urlsafe(24)
                     connection.settimeout(5)
-                    connection.sendall(canonical({'phase': 'authorize_exec', 'challenge': challenge,
+                    connection.sendall(canonical({'phase': phase, 'challenge': challenge,
                                                    'binding': binding}).encode() + b'\n')
                     try:
                         decision = json.loads(read_line(connection, limit=4096))
@@ -586,10 +590,11 @@ def session(runner, connection):
                         raise Denied('not_authorized', 'authorization unavailable') from None
                     finally:
                         connection.settimeout(None)
-                    if decision != {'phase': 'authorize_exec', 'challenge': challenge,
+                    if decision != {'phase': phase, 'challenge': challenge,
                                     'binding': binding, 'allow': True}:
                         raise Denied('not_authorized', 'invalid execution authorization')
-                result = runner.exec(**args, authorize=authorize)
+                method = runner.exec if request['op'] == 'exec' else runner.ops.start
+                result = method(**args, authorize=authorize)
             else:
                 result = handle(runner, request)
             reply = {'ok': True, 'result': result}

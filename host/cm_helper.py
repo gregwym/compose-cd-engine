@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 FRAME_LIMIT = 65536
 OUTPUT_LIMIT = 1024 * 1024
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')

@@ -65,7 +65,7 @@ function identity(parent, id) {
 }
 
 const KIND = {read: '全局只读授权', manage: '项目管理授权', elevated: '限时高级运维授权', operate: '运维授权', change: '修改配置', create: '新建项目', down: '停止并删除容器', serve: '发布到 tailnet',
-  unserve: '取消 tailnet 发布', trigger: '自动部署触发源'};
+  unserve: '取消 tailnet 发布', trigger: '自动部署触发源', ops: '一次性运维作业'};
 
 function plan(box, p) {
   if (p.redacted) {
@@ -89,7 +89,25 @@ function request(parent, r) {
   el(box, 'p', `申请者：${r.agent} · 状态：${r.status} · 过期：${when(r.expires)}`, 'muted');
   const d = r.detail;
   let reviewable = true;
-  if (['read', 'manage', 'elevated'].includes(r.kind)) {
+  if (r.kind === 'ops') {
+    if (!signedIn || !d.spec) {
+      el(box, 'p', '请登录后核对完整命令、镜像和目录，再决定是否批准。');
+      button(box, '登录查看作业', async () => { await passkey('login'); await route(); }, true);
+      reviewable = false;
+    } else {
+      const s = d.spec;
+      el(box, 'p', `镜像：${d.image_requested} → ${d.image_pinned}（${d.platform}）`);
+      el(box, 'h3', '完整命令 argv（覆盖镜像入口，每项原样传入）');
+      el(box, 'pre', JSON.stringify(s.argv, null, 2));
+      el(box, 'h3', '目录读写');
+      list(box, s.mounts.map(m => `${m.source} → ${m.target}（${m.mode === 'ro' ? '只读 ro' : '可写 rw'}）`));
+      list(box, d.highlights || [], 'risk');
+      el(box, 'p', `网络：${s.network} · 时限：${s.timeout} 秒 · 用户：${s.user || d.image_defaults.User || '镜像默认 root'} · 工作目录：${s.workdir || d.image_defaults.WorkingDir || '/'}`);
+      el(box, 'p', '沿用固定镜像的环境和匿名临时卷：' + JSON.stringify(d.image_defaults.Volumes || {}), 'muted');
+      el(box, 'p', '只批准这一次，不授予长期权限。先保存退出码和最后 64 KiB 日志，再回收本次容器和匿名卷；输入、输出目录保留。');
+      el(box, 'p', '取消、超时和失败不撤销已写输出。整个 Deployer 停机时可能超时，恢复后才停止。', 'risk');
+    }
+  } else if (['read', 'manage', 'elevated'].includes(r.kind)) {
     if (r.kind !== 'read') identity(box, d.identity);
     el(box, 'p', d.lifetime ? `授权有效期：${d.lifetime} 秒` : '授权有效期：无期限，可随时撤销');
     if (r.kind === 'read') {
@@ -137,7 +155,7 @@ function request(parent, r) {
   }
   if (r.outcome) el(box, 'pre', JSON.stringify(r.outcome, null, 2));
   if (r.status === 'pending' && reviewable && r.binding) {
-    el(box, 'p', '预览已隐藏敏感值；决定只适用于当前显示的版本。', 'muted');
+    el(box, 'p', r.kind === 'ops' ? '决定只适用于当前显示的完整作业。' : '预览已隐藏敏感值；决定只适用于当前显示的版本。', 'muted');
     button(box, signedIn ? '批准' : '验证身份并批准', () => decide('approve', r), true);
     button(box, signedIn ? '拒绝' : '验证身份并拒绝', () => decide('deny', r));
   }
@@ -207,7 +225,17 @@ async function dashboard(session) {
     button(box, '取消发布', async () => { await passkey('remove_route', String(r.https_port)); await route(); });
   }
   const jobs = el(c, 'details'); el(jobs, 'summary', '最近任务');
-  for (const j of d.jobs) el(jobs, 'p', `${when(j.created)} ${j.project} ${j.op} → ${j.status}${j.result && j.result.error ? '：' + j.result.error : ''}`, 'muted');
+  for (const j of d.jobs) {
+    const box = el(jobs, 'article');
+    el(box, 'p', `${when(j.created)} ${j.project} ${j.op} → ${j.status}${j.result && j.result.error ? '：' + j.result.error : ''}`, 'muted');
+    if (j.op === 'ops') {
+      const r = j.result || {};
+      const waiting = ['queued', 'running'].includes(j.status);
+      el(box, 'p', `退出码：${r.exit_code ?? (waiting ? '未退出' : '未知')} · 超时：${r.timed_out ? '是' : '否'} · 取消：${r.cancelled ? '是' : '否'} · 已回收：${r.cleaned_up ? '是' : '否'}${r.cleanup_error ? '（' + r.cleanup_error + '）' : ''}`);
+      if (r.output !== undefined) el(box, 'pre', r.output + (r.truncated ? '\n[仅保留最后 64 KiB]' : ''));
+      if (waiting) button(box, '取消本次作业', async () => { await api('cancel', {id: j.id}); await route(); });
+    }
+  }
   const keys = el(c, 'details'); el(keys, 'summary', 'Passkey');
   button(keys, '添加 Passkey', async () => { await passkey('enroll'); await route(); });
   for (const k of d.credentials) button(keys, '删除 ' + k.slice(0, 12), async () => { await passkey('remove_credential', k.toUpperCase()); await route(); });
