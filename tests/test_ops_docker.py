@@ -106,7 +106,8 @@ class OpsDocker(unittest.TestCase):
         (source / 'original').write_text('payload')
         (source / 'original').chmod(0o600)
         spec = {**self.spec, 'user': f'{os.getuid()}:{os.getgid()}',
-                'argv': ['sh', '-c', 'set -e; cp /input/original /output/result; test ! -w /input/original; echo copied'],
+                'argv': ['sh', '-c', 'set -e; cp /input/original /output/result; '
+                         'if (printf changed > /input/original) 2>/dev/null; then exit 98; fi; echo copied'],
                 'mounts': [{'source': str(source), 'target': '/input', 'mode': 'ro'},
                            {'source': str(output), 'target': '/output', 'mode': 'rw'}]}
         spec_file = self.root / 'spec.json'
