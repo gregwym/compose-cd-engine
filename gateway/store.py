@@ -211,6 +211,7 @@ class Store:
         item = self.decode(db.execute('SELECT * FROM requests WHERE id=?', (rid,)).fetchone())
         jid = uuid.uuid4().hex
         result = {'request_id': rid, 'binding': self.ops_binding(item), 'phase': 'queued',
+                  'timed_out': False, 'cancelled': False,
                   'container_name': 'cd-ops-' + jid, 'cleaned_up': False, 'timeout': item['detail']['spec']['timeout']}
         db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)',
                    (jid, item['agent'], item['project'], 'ops', 'queued', canonical(result), now(), now()))

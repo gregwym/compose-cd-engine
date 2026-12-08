@@ -212,6 +212,23 @@ class OpsDocker(unittest.TestCase):
         self.assertEqual(job['result']['container_id'], before)
         self.assertEqual((output / 'count').read_text(), 'once\n')
 
+    def test_recovery_of_late_exit_zero_is_timeout_with_real_exit_code(self):
+        self.gateway.terminate()
+        self.gateway.wait()
+        self.killed = self.gateway
+        self.start_gateway(stage='started_before_reply_saved', port=self.port)
+        self.browser = Browser(self.port, self.auth)
+        self.browser.passkey('login')
+        jid = self.approve(self.request(argv=['sh', '-c', 'sleep 3; echo late'], timeout=1))
+        self.until((self.root / 'checkpoint').exists)
+        time.sleep(4)
+        self.restart()
+        job = self.done(jid)
+        self.assertEqual(job['status'], 'failed')
+        self.assertTrue(job['result']['timed_out'])
+        self.assertEqual(job['result']['exit_code'], 0)
+        self.assertIn('late', job['result']['output'])
+
     def test_changed_network_and_mount_boundary_fail_before_start(self):
         network = 'ops-test-' + self.root.name
         compose.run([compose.DOCKER, 'network', 'create', network])

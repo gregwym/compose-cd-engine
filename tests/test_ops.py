@@ -106,6 +106,20 @@ class Approval(unittest.TestCase):
         browser.csrf = saved
         self.assertEqual(browser.request('POST', '/api/cancel', {'id': request['id']})[0], 200)
 
+    def test_exit_zero_after_deadline_is_still_reported_as_timeout(self):
+        request = self.stack.approve(self.request())
+        jid = request['outcome']['job']
+        self.stack.store.claim_ops(jid, request['detail'])
+        self.stack.runner.results['ops_poll'] = {'state': 'exited', 'container_id': 'c' * 64,
+            'image_id': 'image', 'started_at': 10, 'finished_at': 2010, 'exit_code': 0, 'output': 'finished', 'truncated': False}
+        self.stack.gateway.ops.advance(jid)
+        self.stack.gateway.ops.advance(jid)
+        job = self.stack.store.job(jid)
+        self.assertEqual(job['status'], 'failed')
+        self.assertTrue(job['result']['timed_out'])
+        self.assertEqual(job['result']['exit_code'], 0)
+        self.assertTrue(job['result']['cleaned_up'])
+
 
 class Policy(unittest.TestCase):
     def test_client_keeps_waiting_beyond_old_1800_seconds_for_ops(self):

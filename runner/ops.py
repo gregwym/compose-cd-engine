@@ -188,8 +188,9 @@ class Ops:
                 return {'missing': True}
             state = item['State']
             out = {'container_id': item['Id'], 'image_id': item['Image'], 'state': state['Status']}
-            if state.get('StartedAt') and not state['StartedAt'].startswith('0001'):
-                out['started_at'] = datetime.fromisoformat(state['StartedAt'].replace('Z', '+00:00')).timestamp()
+            for field, key in (('started_at', 'StartedAt'), ('finished_at', 'FinishedAt')):
+                if state.get(key) and not state[key].startswith('0001'):
+                    out[field] = datetime.fromisoformat(state[key].replace('Z', '+00:00')).timestamp()
             if state['Status'] in ('exited', 'dead', 'created'):
                 out.update(exit_code=state['ExitCode'] if state['Status'] != 'created' else None,
                            oom_killed=state.get('OOMKilled', False), **logs(item['Id']))

@@ -127,7 +127,10 @@ class Controller:
         deadline = found.get('started_at', 0) + detail['spec']['timeout']
         self.store.patch_ops(jid, {k: found[k] for k in ('container_id', 'image_id', 'started_at') if k in found})
         if found['state'] in ('exited', 'dead', 'created'):
-            self.store.patch_ops(jid, {**found, 'phase': 'receipt_saved'})
+            receipt = {**found, 'phase': 'receipt_saved'}
+            if 'started_at' in found and found.get('finished_at', 0) > deadline:
+                receipt['timed_out'] = True
+            self.store.patch_ops(jid, receipt)
             return False
         if result.get('cancelled') or ('started_at' in found and time.time() >= deadline):
             if not result.get('cancelled'):
